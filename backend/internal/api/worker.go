@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -54,8 +55,11 @@ type peer struct {
 	Skip bool
 }
 
-// resolvePeer identifies the caller. It writes a 403 and returns false when
-// the device cannot be verified.
+// resolvePeer identifies the caller. Loopback without --skip-mac-check is
+// rejected. A LAN peer whose MAC cannot be read is still allowed: the
+// device cookie is enough to clock in, and setup can bind a token without
+// a MAC. Cheap church routers often hide Wi-Fi MACs from a USB Ethernet
+// laptop even though the page itself loads.
 func (s *Server) resolvePeer(c *gin.Context) (peer, bool) {
 	ip := peerIP(c)
 	if ip == nil {
@@ -72,17 +76,43 @@ func (s *Server) resolvePeer(c *gin.Context) (peer, bool) {
 		return peer{}, false
 	}
 	if s.Resolver == nil {
-		jsonError(c, http.StatusForbidden, msgUnverifiable)
-		return peer{}, false
+		return p, true
 	}
 	mac, err := s.Resolver.Lookup(c.Request.Context(), p.IP)
 	if err != nil || mac == "" {
-		s.logger().Warn("mac lookup failed", "ip", p.IP, "err", err)
-		jsonError(c, http.StatusForbidden, msgUnverifiable)
-		return peer{}, false
+		s.logger().Warn("mac lookup failed; continuing without mac", "ip", p.IP, "err", err)
+		return p, true
 	}
 	p.MAC = mac
 	return p, true
+}
+
+func tokenMatchesPeer(p peer, w *db.Worker) bool {
+	if w == nil {
+		return false
+	}
+	if p.Skip || p.MAC == "" || !w.MACAddress.Valid {
+		return true
+	}
+	return w.MACAddress.String == p.MAC
+}
+
+// adoptMAC stores the peer MAC the first time we can see it.
+func (s *Server) adoptMAC(ctx context.Context, w *db.Worker, p peer) {
+	if w == nil || p.Skip || p.MAC == "" || w.MACAddress.Valid {
+		return
+	}
+	now := db.Null(db.NowUTC(s.now()))
+	registeredAt := w.RegisteredAt
+	if !registeredAt.Valid {
+		registeredAt = now
+	}
+	if err := db.SetWorkerDevice(ctx, s.DB, w.ID, w.DeviceToken, db.Null(p.MAC), registeredAt, now, true); err != nil {
+		s.logger().Error("adopt mac", "err", err, "worker", w.Username)
+		return
+	}
+	w.MACAddress = db.Null(p.MAC)
+	s.kickSync()
 }
 
 func requestToken(c *gin.Context) string {
@@ -151,11 +181,12 @@ func (s *Server) handleStatus(c *gin.Context) {
 		jsonError(c, http.StatusInternalServerError, msgInternal)
 		return
 	}
-	if w != nil && (p.Skip || (w.MACAddress.Valid && w.MACAddress.String == p.MAC)) {
+	if w != nil && tokenMatchesPeer(p, w) {
+		s.adoptMAC(ctx, w, p)
 		s.registered(c, w)
 		return
 	}
-	if !p.Skip {
+	if !p.Skip && p.MAC != "" {
 		w, err = db.WorkerByMAC(ctx, s.DB, p.MAC)
 		if err != nil && !errors.Is(err, db.ErrNotFound) {
 			s.logger().Error("worker by mac", "err", err)
@@ -228,21 +259,28 @@ func (s *Server) handleRegister(c *gin.Context) {
 		return
 	}
 
-	other, err := db.WorkerByMAC(ctx, s.DB, p.MAC)
-	if err != nil && !errors.Is(err, db.ErrNotFound) {
-		s.logger().Error("worker by mac", "err", err)
-		jsonError(c, http.StatusInternalServerError, msgInternal)
+	if p.MAC != "" {
+		other, err := db.WorkerByMAC(ctx, s.DB, p.MAC)
+		if err != nil && !errors.Is(err, db.ErrNotFound) {
+			s.logger().Error("worker by mac", "err", err)
+			jsonError(c, http.StatusInternalServerError, msgInternal)
+			return
+		}
+		if other != nil && other.ID != w.ID {
+			jsonError(c, http.StatusForbidden, msgPhoneTaken)
+			return
+		}
+	}
+	if w.MACAddress.Valid && p.MAC != "" && w.MACAddress.String != p.MAC {
+		jsonError(c, http.StatusForbidden, msgWorkerTaken)
 		return
 	}
-	if other != nil && other.ID != w.ID {
-		jsonError(c, http.StatusForbidden, msgPhoneTaken)
-		return
-	}
-	if w.MACAddress.Valid && w.MACAddress.String != p.MAC {
+	if w.MACAddress.Valid && p.MAC == "" && requestToken(c) != w.DeviceToken.String {
 		jsonError(c, http.StatusForbidden, msgWorkerTaken)
 		return
 	}
 	if w.MACAddress.Valid && w.DeviceToken.Valid && w.DeviceToken.String != "" {
+		s.adoptMAC(ctx, w, p)
 		s.registered(c, w)
 		return
 	}
@@ -286,10 +324,11 @@ func (s *Server) handleClockIn(c *gin.Context) {
 		jsonError(c, http.StatusInternalServerError, msgInternal)
 		return
 	}
-	if !p.Skip && (!w.MACAddress.Valid || w.MACAddress.String != p.MAC) {
+	if !p.Skip && p.MAC != "" && w.MACAddress.Valid && w.MACAddress.String != p.MAC {
 		jsonError(c, http.StatusForbidden, msgMACMismatch)
 		return
 	}
+	s.adoptMAC(ctx, w, p)
 
 	now := s.now()
 	ci, inserted, err := db.InsertClockIn(ctx, s.DB, &db.ClockIn{

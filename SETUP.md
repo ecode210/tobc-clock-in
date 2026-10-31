@@ -110,7 +110,7 @@ Only one server at a time. Two laptops on the same `.10` address will break the 
 |---|---|
 | App shows a different address than `.10` | Cable, then step 2. Only one laptop plugged in. |
 | Phone cannot open the page | Same Wi-Fi, mobile data off. Isolation off on the router. Server is on. |
-| Phone says Not connected or Could not verify this device | The page reached this laptop, but the laptop cannot see the phone on the Wi-Fi. Same network, mobile data off, laptop Wi-Fi off. Isolation off on the router. Resetting the device in admin does not fix this. |
+| Phone says Not connected or Could not verify this device | Same church Wi-Fi, mobile data off. Turn Wi-Fi off on the laptop. Isolation off on the router. Do not reset the device in admin. Use the latest desktop app. |
 | Clocked in is 0 after switching laptops | Wait for Cloud sync on the new laptop. Press Sync now. |
 | Cloud sync says Offline | Outdoor unit / data is down. Clock-in still works. Leave the server on. |
 

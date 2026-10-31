@@ -26,18 +26,28 @@ type Resolver interface {
 // SystemResolver queries the host's neighbor tables.
 type SystemResolver struct{}
 
-// Lookup implements Resolver.
+// Lookup implements Resolver. If the neighbor table has no complete entry,
+// it pings the peer once so the OS can finish ARP, then reads the table again.
 func (SystemResolver) Lookup(ctx context.Context, ip string) (string, error) {
 	parsed := net.ParseIP(ip)
 	if parsed == nil {
 		return "", fmt.Errorf("invalid ip %q", ip)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
+	mac, err := lookupParsed(ctx, parsed)
+	if err == nil {
+		return mac, nil
+	}
+	nudgeNeighbor(ctx, parsed.String())
+	return lookupParsed(ctx, parsed)
+}
+
+func lookupParsed(ctx context.Context, parsed net.IP) (string, error) {
 	var table map[string]string
 	var err error
-	if v4 := parsed.To4(); v4 != nil {
+	if parsed.To4() != nil {
 		table, err = ipv4Table(ctx)
 	} else {
 		table, err = ipv6Table(ctx)
@@ -49,6 +59,22 @@ func (SystemResolver) Lookup(ctx context.Context, ip string) (string, error) {
 		return mac, nil
 	}
 	return "", ErrNotFound
+}
+
+func nudgeNeighbor(ctx context.Context, ip string) {
+	ctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "windows":
+		cmd = exec.CommandContext(ctx, "ping", "-n", "1", "-w", "800", ip)
+	case "darwin":
+		cmd = exec.CommandContext(ctx, "ping", "-c", "1", "-W", "800", ip)
+	default:
+		cmd = exec.CommandContext(ctx, "ping", "-c", "1", "-W", "1", ip)
+	}
+	hideWindow(cmd)
+	_ = cmd.Run()
 }
 
 func ipv4Table(ctx context.Context) (map[string]string, error) {

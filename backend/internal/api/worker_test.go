@@ -212,12 +212,16 @@ func TestRegisterErrors(t *testing.T) {
 	expectCode(t, h.register(phoneA, "ada.obi", "WRONG1"), 401)
 
 	r := h.register("192.168.1.99", "ada.obi", "ABC234")
-	expectCode(t, r, 403)
-	if r.body["error"] != msgUnverifiable {
-		t.Fatalf("error = %v", r.body)
+	expectCode(t, r, 200)
+	if r.body["registered"] != true {
+		t.Fatalf("register without mac = %v", r.body)
+	}
+	w, _ := db.WorkerByID(context.Background(), h.srv.DB, "w1")
+	if w.MACAddress.Valid || !w.DeviceToken.Valid || !w.DeviceDirty {
+		t.Fatalf("token-only binding = %+v", w)
 	}
 	// Loopback without --skip-mac-check cannot be verified either.
-	expectCode(t, h.register("127.0.0.1", "ada.obi", "ABC234"), 403)
+	expectCode(t, h.register("127.0.0.1", "ben.eze", "XYZ789"), 403)
 }
 
 func TestDailyUniqueClockIn(t *testing.T) {
@@ -264,7 +268,7 @@ func TestClockInAuth(t *testing.T) {
 	expectCode(t, h.do(http.MethodPost, "/api/v1/worker/clock-in", phoneA, "", ""), 401)
 	expectCode(t, h.do(http.MethodPost, "/api/v1/worker/clock-in", phoneA, "bogus", ""), 401)
 	expectCode(t, h.do(http.MethodPost, "/api/v1/worker/clock-in", phoneB, token, ""), 403)
-	expectCode(t, h.do(http.MethodPost, "/api/v1/worker/clock-in", "192.168.1.99", token, ""), 403)
+	expectCode(t, h.do(http.MethodPost, "/api/v1/worker/clock-in", "192.168.1.99", token, ""), 200)
 
 	// Cookie works as well as the header.
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/worker/clock-in", nil)
@@ -274,6 +278,34 @@ func TestClockInAuth(t *testing.T) {
 	h.router.ServeHTTP(rec, req)
 	if rec.Code != 200 {
 		t.Fatalf("cookie clock-in = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestCookieWorksWhenARPMissing(t *testing.T) {
+	h := newHarness(t)
+	token := h.register("192.168.1.99", "ada.obi", "ABC234").body["device_token"].(string)
+	r := h.do(http.MethodGet, "/api/v1/worker/status", "192.168.1.99", token, "")
+	expectCode(t, r, 200)
+	if r.body["registered"] != true {
+		t.Fatalf("status without mac = %v", r.body)
+	}
+
+	r = h.do(http.MethodGet, "/api/v1/worker/status", phoneA, token, "")
+	expectCode(t, r, 200)
+	w, _ := db.WorkerByID(context.Background(), h.srv.DB, "w1")
+	if w.MACAddress.String != macA {
+		t.Fatalf("mac not adopted: %+v", w)
+	}
+
+	r = h.do(http.MethodGet, "/api/v1/worker/status", phoneB, token, "")
+	if r.body["registered"] != false {
+		t.Fatalf("token on other phone = %v", r.body)
+	}
+
+	r = h.register("192.168.1.99", "ada.obi", "ABC234")
+	expectCode(t, r, 403)
+	if !strings.Contains(r.body["error"].(string), "another phone") {
+		t.Fatalf("error = %v", r.body)
 	}
 }
 
@@ -295,8 +327,14 @@ func TestSkipMACCheckLoopback(t *testing.T) {
 	if r.body["worker"].(map[string]any)["id"] != "w2" {
 		t.Fatalf("clock-in = %v", r.body)
 	}
-	// Skip mode never applies to LAN peers.
-	expectCode(t, h.register("192.168.1.99", "ada.obi", "ABC234"), 403)
+	// Skip mode never applies to LAN peers. A LAN phone with no ARP still
+	// registers, but only with a cookie, not a MAC.
+	r = h.register("192.168.1.99", "ada.obi", "ABC234")
+	expectCode(t, r, 200)
+	w, _ = db.WorkerByID(context.Background(), h.srv.DB, "w1")
+	if w.MACAddress.Valid {
+		t.Fatalf("LAN register without arp bound a MAC: %+v", w)
+	}
 }
 
 func TestCORSLoopbackOnly(t *testing.T) {

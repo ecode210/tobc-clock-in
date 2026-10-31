@@ -24,6 +24,11 @@ class BootstrapScreen extends StatelessWidget {
         onPressed: controller.bootstrap,
       ),
       child: _Unreachable(
+        title:
+            (controller.error?.message ?? unreachableMessage) ==
+                unreachableMessage
+            ? 'Not connected'
+            : 'Could not verify this phone',
         message: controller.error?.message ?? unreachableMessage,
       ),
     );
@@ -56,8 +61,9 @@ class _Loading extends StatelessWidget {
 }
 
 class _Unreachable extends StatelessWidget {
-  const _Unreachable({required this.message});
+  const _Unreachable({required this.title, required this.message});
 
+  final String title;
   final String message;
 
   @override
@@ -69,7 +75,7 @@ class _Unreachable extends StatelessWidget {
         const Icon(Icons.wifi_off_rounded, size: 40, color: Brand.muted),
         const SizedBox(height: 16),
         Text(
-          'Not connected',
+          title,
           textAlign: TextAlign.center,
           style: textTheme.headlineMedium,
         ),
