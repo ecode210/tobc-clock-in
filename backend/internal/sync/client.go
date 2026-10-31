@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -157,6 +158,23 @@ func (s *Syncer) postDevices(ctx context.Context, devices []deviceUpdate) ([]dev
 	}
 	err := s.call(ctx, http.MethodPost, "/api/sync/worker-devices", map[string]any{"devices": devices}, &resp)
 	return resp.Results, err
+}
+
+func (s *Syncer) fetchClockIns(ctx context.Context) ([]clockInPayload, error) {
+	var resp struct {
+		ClockIns *[]clockInPayload `json:"clock_ins"`
+	}
+	if err := s.call(ctx, http.MethodGet, "/api/sync/clock-ins", nil, &resp); err != nil {
+		var httpErr *HTTPError
+		if errors.As(err, &httpErr) && httpErr.Status == http.StatusNotFound {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if resp.ClockIns == nil {
+		return nil, fmt.Errorf("GET /api/sync/clock-ins: response has no clock_ins list")
+	}
+	return *resp.ClockIns, nil
 }
 
 func (s *Syncer) postClockIns(ctx context.Context, batch []clockInPayload) ([]string, []clockInRejection, error) {

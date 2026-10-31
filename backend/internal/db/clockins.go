@@ -101,3 +101,39 @@ func PendingClockInCount(ctx context.Context, q Querier) (int, error) {
 	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM clock_ins WHERE synced_to_cloud = 0`).Scan(&n)
 	return n, err
 }
+
+// ClockInByID returns the clock-in with the given id.
+func ClockInByID(ctx context.Context, q Querier, id string) (*ClockIn, error) {
+	return scanClockIn(q.QueryRowContext(ctx,
+		`SELECT `+clockInColumns+` FROM clock_ins WHERE id = ?`, id))
+}
+
+// ImportCloudClockIn inserts a clock-in the cloud already has. Local rows for
+// the same worker and date are left alone so an unsynced laptop record wins.
+// Returns true when a new row was inserted.
+func ImportCloudClockIn(ctx context.Context, q Querier, c *ClockIn) (bool, error) {
+	res, err := q.ExecContext(ctx, `INSERT OR IGNORE INTO clock_ins (`+clockInColumns+`)
+		VALUES (?, ?, ?, ?, ?, ?, 1, ?)`,
+		c.ID, c.WorkerID, c.ClockInDate, c.ClockedInAt, c.IPAddress, c.MACAddress, c.CreatedAt)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if n > 0 {
+		return true, nil
+	}
+	existing, err := ClockInByID(ctx, q, c.ID)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if existing.SyncedToCloud {
+		return false, nil
+	}
+	return false, MarkClockInsSynced(ctx, q, []string{c.ID})
+}

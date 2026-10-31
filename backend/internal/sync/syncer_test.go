@@ -19,13 +19,15 @@ import (
 func sp(s string) *string { return &s }
 
 type fakeCloud struct {
-	mu             sync.Mutex
-	workers        []cloudWorker
-	admins         []cloudAdmin
-	deviceStatus   map[string]string // worker_id -> status; default "applied"
-	rejectClockIns map[string]string // id -> reason
-	syncRequested  bool
-	failPath       string
+	mu              sync.Mutex
+	workers         []cloudWorker
+	admins          []cloudAdmin
+	clockIns        []clockInPayload
+	deviceStatus    map[string]string // worker_id -> status; default "applied"
+	rejectClockIns  map[string]string // id -> reason
+	syncRequested   bool
+	failPath        string
+	hideClockInsGET bool
 
 	gotDevices   []deviceUpdate
 	gotClockIns  [][]clockInPayload
@@ -40,7 +42,7 @@ func (f *fakeCloud) handler(t *testing.T) http.Handler {
 		defer f.mu.Unlock()
 		f.authHeaders = append(f.authHeaders, r.Header.Get("Authorization"))
 		f.paths = append(f.paths, r.Method+" "+r.URL.Path)
-		if r.URL.Path == f.failPath {
+		if f.failPath != "" && r.Method+" "+r.URL.Path == f.failPath {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			io.WriteString(w, `{"error":"database unavailable"}`)
 			return
@@ -52,6 +54,13 @@ func (f *fakeCloud) handler(t *testing.T) http.Handler {
 			json.NewEncoder(w).Encode(map[string]any{"workers": f.workers})
 		case "GET /api/sync/admins":
 			json.NewEncoder(w).Encode(map[string]any{"admins": f.admins})
+		case "GET /api/sync/clock-ins":
+			if f.hideClockInsGET {
+				w.WriteHeader(http.StatusNotFound)
+				io.WriteString(w, `{"error":"not found"}`)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"clock_ins": f.clockIns})
 		case "POST /api/sync/worker-devices":
 			var req struct{ Devices []deviceUpdate }
 			json.Unmarshal(body, &req)
@@ -78,6 +87,7 @@ func (f *fakeCloud) handler(t *testing.T) http.Handler {
 					rejected = append(rejected, clockInRejection{ID: c.ID, Reason: reason})
 				} else {
 					accepted = append(accepted, c.ID)
+					f.clockIns = append(f.clockIns, c)
 				}
 			}
 			json.NewEncoder(w).Encode(map[string]any{"accepted": accepted, "rejected": rejected})
@@ -107,7 +117,7 @@ func newEnv(t *testing.T) *env {
 	}
 	t.Cleanup(func() { database.Close() })
 	cloud := &fakeCloud{
-		workers: []cloudWorker{}, admins: []cloudAdmin{},
+		workers: []cloudWorker{}, admins: []cloudAdmin{}, clockIns: []clockInPayload{},
 		deviceStatus: map[string]string{}, rejectClockIns: map[string]string{},
 	}
 	ts := httptest.NewServer(cloud.handler(t))
@@ -236,7 +246,7 @@ func TestLocalRegistrationNewerThanCloudKeptOnPull(t *testing.T) {
 
 	registerLocally(t, e, "w1", "tokL", "aa:bb:cc:dd:ee:01", "2026-10-18T06:10:00Z")
 	// Fail the device push so the pull's merge decision is observable.
-	e.cloud.failPath = "/api/sync/worker-devices"
+	e.cloud.failPath = "POST /api/sync/worker-devices"
 	res := e.s.Cycle(context.Background())
 	if res.OK || res.Error == "" {
 		t.Fatalf("expected failure, got %+v", res)
@@ -344,12 +354,64 @@ func TestClockInPushAndRejections(t *testing.T) {
 	}
 }
 
+func TestReplacementLaptopPullsClockIns(t *testing.T) {
+	e := newEnv(t)
+	e.cloud.workers = []cloudWorker{baseWorker("w1", "ada.obi")}
+	e.cloud.clockIns = []clockInPayload{{
+		ID: "c1", WorkerID: "w1", ClockInDate: "2026-10-18", ClockedInAt: "2026-10-18 07:20:00",
+		IPAddress: sp("192.168.1.23"), MACAddress: sp("aa:bb:cc:dd:ee:01"),
+	}}
+	res := e.cycle(t)
+	if res.ClockInsPulled != 1 || res.ClockInsPushed != 0 || res.PendingClockIns != 0 {
+		t.Fatalf("result = %+v", res)
+	}
+	ci, err := db.ClockInForDate(context.Background(), e.db, "w1", "2026-10-18")
+	if err != nil || ci.ID != "c1" || ci.ClockedInAt != "2026-10-18 07:20:00" || !ci.SyncedToCloud {
+		t.Fatalf("clock-in = %+v err=%v", ci, err)
+	}
+	res = e.cycle(t)
+	if res.ClockInsPulled != 0 || res.ClockInsPushed != 0 || len(e.cloud.gotClockIns) != 0 {
+		t.Fatalf("second cycle = %+v pushed batches=%d", res, len(e.cloud.gotClockIns))
+	}
+}
+
+func TestLocalUnsyncedClockInBeatsCloudPull(t *testing.T) {
+	e := newEnv(t)
+	e.cloud.workers = []cloudWorker{baseWorker("w1", "ada.obi")}
+	e.cycle(t)
+	addClockIn(t, e, "local-c1", "w1", "2026-10-18")
+	e.cloud.clockIns = []clockInPayload{{
+		ID: "cloud-c1", WorkerID: "w1", ClockInDate: "2026-10-18", ClockedInAt: "2026-10-18 06:00:00",
+	}}
+	e.cloud.failPath = "POST /api/sync/clock-ins"
+	res := e.s.Cycle(context.Background())
+	if res.OK {
+		t.Fatalf("expected push fail, got %+v", res)
+	}
+	ci, err := db.ClockInForDate(context.Background(), e.db, "w1", "2026-10-18")
+	if err != nil || ci.ID != "local-c1" || ci.SyncedToCloud {
+		t.Fatalf("local row lost: %+v err=%v", ci, err)
+	}
+}
+
+func TestOldCloudWithoutClockInPullStillSyncs(t *testing.T) {
+	e := newEnv(t)
+	e.cloud.hideClockInsGET = true
+	e.cloud.workers = []cloudWorker{baseWorker("w1", "ada.obi")}
+	e.cycle(t)
+	addClockIn(t, e, "c1", "w1", "2026-10-18")
+	res := e.cycle(t)
+	if res.ClockInsPulled != 0 || res.ClockInsAccepted != 1 || res.PendingClockIns != 0 {
+		t.Fatalf("result = %+v", res)
+	}
+}
+
 func TestClockInFailureKeepsQueue(t *testing.T) {
 	e := newEnv(t)
 	e.cloud.workers = []cloudWorker{baseWorker("w1", "ada.obi")}
 	e.cycle(t)
 	addClockIn(t, e, "c1", "w1", "2026-10-18")
-	e.cloud.failPath = "/api/sync/clock-ins"
+	e.cloud.failPath = "POST /api/sync/clock-ins"
 	res := e.s.Cycle(context.Background())
 	if res.OK || res.PendingClockIns != 1 {
 		t.Fatalf("result = %+v", res)
@@ -396,7 +458,7 @@ func TestDeletedWorkersKeptWhileUnsynced(t *testing.T) {
 	addClockIn(t, e, "c1", "w2", "2026-10-18")
 	// Cloud deletes w2 and w3, and its clock-in endpoint is down.
 	e.cloud.workers = e.cloud.workers[:1]
-	e.cloud.failPath = "/api/sync/clock-ins"
+	e.cloud.failPath = "POST /api/sync/clock-ins"
 	res := e.s.Cycle(context.Background())
 	if res.WorkersDeleted != 1 {
 		t.Fatalf("result = %+v", res)
@@ -466,4 +528,29 @@ func TestRunLoopHeartbeatTriggersCycle(t *testing.T) {
 	})
 	cancel()
 	<-done
+}
+
+func TestKickRunsCycle(t *testing.T) {
+	e := newEnv(t)
+	e.s.cfg.CycleInterval = time.Hour
+	e.s.cfg.HeartbeatInterval = time.Hour
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { e.s.Run(ctx, false); close(done) }()
+	e.s.Kick()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		e.cloud.mu.Lock()
+		n := len(e.cloud.paths)
+		e.cloud.mu.Unlock()
+		if n > 0 {
+			cancel()
+			<-done
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	t.Fatal("kick did not run a cycle")
 }

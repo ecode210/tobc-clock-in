@@ -33,3 +33,8 @@ export function isLaptopOnline(status: SyncStatus): boolean {
     Date.now() - status.last_heartbeat_at.getTime() < ONLINE_WINDOW_MS
   );
 }
+
+/** Ask the laptop to pull workers and admins on its next heartbeat (about 15s). */
+export async function requestLaptopSync(): Promise<void> {
+  await query("UPDATE sync_status SET sync_requested_at = now() WHERE id = 1");
+}

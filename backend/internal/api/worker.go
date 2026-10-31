@@ -261,6 +261,7 @@ func (s *Server) handleRegister(c *gin.Context) {
 	w.DeviceToken = db.Null(token)
 	w.MACAddress = db.Null(p.MAC)
 	s.logger().Info("device registered", "worker", w.Username, "mac", p.MAC, "ip", p.IP)
+	s.kickSync()
 	s.registered(c, w)
 }
 
@@ -307,6 +308,7 @@ func (s *Server) handleClockIn(c *gin.Context) {
 	}
 	if inserted {
 		s.logger().Info("clock-in", "worker", w.Username, "at", ci.ClockedInAt)
+		s.kickSync()
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"already_clocked_in": !inserted,

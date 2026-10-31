@@ -26,15 +26,19 @@ Workers clock in from their phones over the church Wi-Fi, even when the building
 4. From then on, opening the page clocks them in with one tap. One clock-in per worker per day.
 5. The laptop pushes clock-ins and device bindings to the cloud. Admins see them under **Attendance**, marked on time or late against the on-time cutoff set on the dashboard.
 
+A second duty laptop can take over: it pulls workers, device locks, and clock-ins from the cloud on its first sync, then continues the service. Turn the first server off first. Clock-ins that never reached the cloud stay on the laptop that recorded them.
+
 ### Sync
 
 The laptop always starts the sync, so it works behind any church router. Every 60 seconds it:
 
+- pulls workers, admin accounts, and clock-ins already in the cloud,
 - pushes new clock-ins and changed device bindings,
-- pulls workers and admin accounts,
 - sends a heartbeat, so the dashboard can show whether the laptop is online.
 
-Between full syncs, the laptop also sends a heartbeat every 15 seconds. All sync requests use a shared bearer token (`SYNC_TOKEN`). Admins can press **Sync now** in the portal, and the laptop runs a full sync on its next heartbeat.
+A clock-in or new phone registration also starts a sync straight away, so a spare laptop can take over without waiting for the next minute.
+
+Between full syncs, the laptop also sends a heartbeat every 15 seconds. All sync requests use a shared bearer token (`SYNC_TOKEN`). Adding, editing, resetting, or deleting a worker (or changing admins) asks the laptop to pull straight away, so the next heartbeat, usually within 15 seconds, picks it up. Admins can still press **Sync now** in the portal.
 
 ## Local development
 
@@ -157,6 +161,6 @@ The apps are not code signed, so the first launch shows a warning:
 
 Also:
 
-- Reserve a fixed IP for the laptop on the church router, so the QR code and address never change.
+- Give every duty laptop the same address and keep posters stable. See [`SETUP.md`](SETUP.md).
 - Make sure the church Wi-Fi has client isolation turned off, or phones cannot reach the laptop.
 - Keep the laptop plugged in and stop it from sleeping during service.

@@ -6,7 +6,14 @@ import { requireAdmin } from "@/lib/auth";
 import { parseCsv } from "@/lib/csv";
 import { query } from "@/lib/db";
 import type { ActionState } from "@/lib/action-state";
+import { requestLaptopSync } from "@/lib/sync-status";
 import { cleanText, createWorkers, isUuid, resetWorkerDevice, type NewWorker } from "@/lib/workers";
+
+async function workersChanged(...paths: string[]) {
+  await requestLaptopSync();
+  for (const path of paths) revalidatePath(path);
+  revalidatePath("/sync");
+}
 
 const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
 const MAX_IMPORT_ROWS = 5000;
@@ -17,7 +24,7 @@ export async function createWorkerAction(_prev: ActionState, formData: FormData)
   const department = cleanText(formData.get("department"));
   if (!name) return { error: "Name is required." };
   const [worker] = await createWorkers([{ name, department }]);
-  revalidatePath("/workers");
+  await workersChanged("/workers");
   return {
     ok: true,
     message: `Created ${worker.name}: username ${worker.username}, setup code ${worker.setup_code}.`,
@@ -57,7 +64,7 @@ export async function importWorkersAction(_prev: ActionState, formData: FormData
   if (items.length > MAX_IMPORT_ROWS) return { error: `Too many rows (max ${MAX_IMPORT_ROWS}).` };
 
   const created = await createWorkers(items);
-  revalidatePath("/workers");
+  await workersChanged("/workers");
   return {
     ok: true,
     message: `Imported ${created.length} worker${created.length === 1 ? "" : "s"}${
@@ -79,8 +86,7 @@ export async function updateWorkerAction(_prev: ActionState, formData: FormData)
     [id, name, department],
   );
   if (rows.length === 0) return { error: "Worker not found." };
-  revalidatePath("/workers");
-  revalidatePath(`/workers/${id}`);
+  await workersChanged("/workers", `/workers/${id}`);
   return { ok: true, message: "Saved." };
 }
 
@@ -89,8 +95,7 @@ export async function resetDeviceAction(_prev: ActionState, formData: FormData):
   const id = formData.get("id");
   if (!isUuid(id)) return { error: "Unknown worker." };
   await resetWorkerDevice(id);
-  revalidatePath("/workers");
-  revalidatePath(`/workers/${id}`);
+  await workersChanged("/workers", `/workers/${id}`);
   return { ok: true, message: "Device reset. Share the new setup code with the worker." };
 }
 
@@ -99,6 +104,6 @@ export async function deleteWorkerAction(_prev: ActionState, formData: FormData)
   const id = formData.get("id");
   if (!isUuid(id)) return { error: "Unknown worker." };
   await query("DELETE FROM workers WHERE id = $1", [id]);
-  revalidatePath("/workers");
+  await workersChanged("/workers");
   redirect("/workers");
 }

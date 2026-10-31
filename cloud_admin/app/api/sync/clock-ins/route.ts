@@ -1,10 +1,37 @@
 import { NextResponse } from "next/server";
-import { ensureDb } from "@/lib/db";
+import { ensureDb, query } from "@/lib/db";
 import { badRequest, isSyncAuthorized, unauthorized } from "@/lib/sync-auth";
 import { isUuid } from "@/lib/workers";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const DATETIME_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
+
+export async function GET(request: Request) {
+  if (!isSyncAuthorized(request)) return unauthorized();
+
+  const rows = await query<{
+    id: string;
+    worker_id: string;
+    clock_in_date: string;
+    clocked_in_at: string;
+    ip_address: string;
+    mac_address: string;
+  }>(
+    `SELECT id, worker_id, clock_in_date, clocked_in_at, ip_address, mac_address
+     FROM clock_ins ORDER BY clock_in_date, clocked_in_at, id`,
+  );
+
+  return NextResponse.json({
+    clock_ins: rows.map((c) => ({
+      id: c.id,
+      worker_id: c.worker_id,
+      clock_in_date: c.clock_in_date,
+      clocked_in_at: c.clocked_in_at,
+      ip_address: c.ip_address || null,
+      mac_address: c.mac_address || null,
+    })),
+  });
+}
 
 export async function POST(request: Request) {
   if (!isSyncAuthorized(request)) return unauthorized();

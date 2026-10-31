@@ -5,7 +5,14 @@ import { requireSuperAdmin } from "@/lib/auth";
 import { isUniqueViolation, withTransaction, query } from "@/lib/db";
 import type { ActionState } from "@/lib/action-state";
 import { hashPassword, passwordProblem } from "@/lib/passwords";
+import { requestLaptopSync } from "@/lib/sync-status";
 import { isUuid } from "@/lib/workers";
+
+async function adminsChanged() {
+  await requestLaptopSync();
+  revalidatePath("/admins");
+  revalidatePath("/sync");
+}
 
 const USERNAME_RE = /^[a-zA-Z0-9._-]{3,40}$/;
 
@@ -31,7 +38,7 @@ export async function createAdminAction(_prev: ActionState, formData: FormData):
     if (isUniqueViolation(err)) return { error: `An admin named ${username} already exists.` };
     throw err;
   }
-  revalidatePath("/admins");
+  await adminsChanged();
   return { ok: true, message: `Created ${isSuper ? "super admin" : "admin"} ${username}.` };
 }
 
@@ -48,7 +55,9 @@ export async function resetAdminPasswordAction(_prev: ActionState, formData: For
     [id, await hashPassword(password)],
   );
   if (rows.length === 0) return { error: "Admin not found." };
+  await requestLaptopSync();
   revalidatePath("/", "layout");
+  revalidatePath("/sync");
   return { ok: true, message: `Password reset for ${rows[0].username}.` };
 }
 
@@ -71,6 +80,6 @@ export async function deleteAdminAction(_prev: ActionState, formData: FormData):
     await client.query("DELETE FROM admins WHERE id = $1", [id]);
     return { ok: true, message: "Admin deleted." };
   });
-  revalidatePath("/admins");
+  if (result.ok) await adminsChanged();
   return result;
 }

@@ -21,6 +21,7 @@ import (
 type SyncRunner interface {
 	RunCycle(ctx context.Context) any
 	Status(ctx context.Context) (any, error)
+	Kick()
 }
 
 // Server holds the dependencies for the HTTP handlers.
@@ -159,6 +160,12 @@ func originHost(origin string) string {
 		return host
 	}
 	return rest
+}
+
+func (s *Server) kickSync() {
+	if s.Syncer != nil {
+		s.Syncer.Kick()
+	}
 }
 
 func (s *Server) handleSyncNow(c *gin.Context) {

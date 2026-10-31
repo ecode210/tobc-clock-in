@@ -54,8 +54,8 @@ export default async function SyncPage() {
 
       <p className="mt-3 text-[13px] leading-5 text-muted">
         The church laptop connects out to this portal every minute and cannot be reached directly. Sync now queues a
-        request that it collects on its next check-in, then it pulls the latest workers and admins and uploads queued
-        clock-ins.
+        request that it collects on its next check-in, then it pulls the latest workers, admins, and clock-ins and
+        uploads anything this laptop has not sent yet.
       </p>
     </div>
   );

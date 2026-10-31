@@ -4,6 +4,7 @@ import bcrypt from "bcryptjs";
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/auth";
 import { query } from "@/lib/db";
+import { requestLaptopSync } from "@/lib/sync-status";
 import type { ActionState } from "@/lib/action-state";
 import { hashPassword, passwordProblem } from "@/lib/passwords";
 
@@ -26,6 +27,8 @@ export async function changePasswordAction(_prev: ActionState, formData: FormDat
     "UPDATE admins SET password_hash = $2, updated_at = date_trunc('second', now()) WHERE id = $1",
     [admin.id, await hashPassword(next)],
   );
+  await requestLaptopSync();
   revalidatePath("/", "layout");
+  revalidatePath("/sync");
   return { ok: true, message: "Password changed." };
 }

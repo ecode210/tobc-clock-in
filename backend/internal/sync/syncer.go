@@ -1,6 +1,6 @@
 // Package syncer pushes local clock-ins and device bindings to the cloud
-// admin portal and pulls workers and admins from it. Sync is always
-// initiated by the laptop.
+// admin portal and pulls workers, admins, and clock-ins from it. Sync is
+// always initiated by the laptop.
 package syncer
 
 import (
@@ -54,6 +54,7 @@ type Syncer struct {
 
 	mu          sync.Mutex
 	lastProbeOK atomic.Bool
+	kick        chan struct{}
 }
 
 // Result is the outcome of one sync cycle.
@@ -70,6 +71,7 @@ type Result struct {
 	DevicesRejected  int    `json:"devices_rejected"`
 	DevicesNotFound  int    `json:"devices_not_found"`
 	ClockInsPushed   int    `json:"clock_ins_pushed"`
+	ClockInsPulled   int    `json:"clock_ins_pulled"`
 	ClockInsAccepted int    `json:"clock_ins_accepted"`
 	ClockInsRejected int    `json:"clock_ins_rejected"`
 	PendingClockIns  int    `json:"pending_clock_ins"`
@@ -107,6 +109,7 @@ func New(database *db.DB, cfg Config) *Syncer {
 		probeClient: &http.Client{Timeout: probeTimeout},
 		skipProbe:   isLoopbackURL(cfg.CloudURL),
 		log:         log.With("component", "sync"),
+		kick:        make(chan struct{}, 1),
 	}
 }
 
@@ -167,8 +170,9 @@ func (s *Syncer) probe(ctx context.Context) bool {
 	return true
 }
 
-// Cycle runs one full sync cycle: probe, pull workers and admins, push dirty
-// devices, push clock-ins, heartbeat. Errors are recorded, never returned.
+// Cycle runs one full sync cycle: probe, pull workers, admins and clock-ins,
+// push dirty devices, push clock-ins, heartbeat. Errors are recorded, never
+// returned.
 func (s *Syncer) Cycle(ctx context.Context) (res Result) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -225,8 +229,8 @@ func (s *Syncer) cycleLocked(ctx context.Context) (res Result) {
 	res.OK = true
 	s.log.Info("sync cycle complete",
 		"workers", res.WorkersPulled, "admins", res.AdminsPulled,
-		"devices_pushed", res.DevicesPushed, "clock_ins_accepted", res.ClockInsAccepted,
-		"sync_requested", res.SyncRequested)
+		"devices_pushed", res.DevicesPushed, "clock_ins_pulled", res.ClockInsPulled,
+		"clock_ins_accepted", res.ClockInsAccepted, "sync_requested", res.SyncRequested)
 	return res
 }
 
@@ -248,6 +252,16 @@ func (s *Syncer) runSteps(ctx context.Context, res *Result, prev *db.SyncState) 
 		return fmt.Errorf("apply admins: %w", err)
 	}
 	res.AdminsPulled = len(admins)
+
+	cloudClockIns, err := s.fetchClockIns(ctx)
+	if err != nil {
+		return err
+	}
+	pulledClockIns, err := s.applyClockIns(ctx, cloudClockIns)
+	if err != nil {
+		return fmt.Errorf("apply clock-ins: %w", err)
+	}
+	res.ClockInsPulled = pulledClockIns
 
 	cloudByID := make(map[string]cloudWorker, len(workers))
 	for _, w := range workers {
@@ -374,6 +388,51 @@ func (s *Syncer) applyWorkers(ctx context.Context, workers []cloudWorker) (pulle
 		}
 	}
 	return pulled, deleted, tx.Commit()
+}
+
+// applyClockIns copies cloud clock-ins onto this laptop so a replacement
+// server can show the same attendance. An existing local row for that
+// worker and date is kept, including unsynced records this laptop still
+// needs to push.
+func (s *Syncer) applyClockIns(ctx context.Context, rows []clockInPayload) (int, error) {
+	if len(rows) == 0 {
+		return 0, nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+
+	pulled := 0
+	createdAt := s.nowUTC()
+	for _, p := range rows {
+		if p.ID == "" || p.WorkerID == "" || p.ClockInDate == "" || p.ClockedInAt == "" {
+			continue
+		}
+		if _, err := db.WorkerByID(ctx, tx, p.WorkerID); err != nil {
+			if errors.Is(err, db.ErrNotFound) {
+				continue
+			}
+			return 0, err
+		}
+		adopted, err := db.ImportCloudClockIn(ctx, tx, &db.ClockIn{
+			ID:          p.ID,
+			WorkerID:    p.WorkerID,
+			ClockInDate: p.ClockInDate,
+			ClockedInAt: p.ClockedInAt,
+			IPAddress:   db.NullPtr(p.IPAddress),
+			MACAddress:  db.NullPtr(p.MACAddress),
+			CreatedAt:   createdAt,
+		})
+		if err != nil {
+			return 0, err
+		}
+		if adopted {
+			pulled++
+		}
+	}
+	return pulled, tx.Commit()
 }
 
 func (s *Syncer) applyAdmins(ctx context.Context, admins []cloudAdmin) error {
@@ -544,6 +603,15 @@ func (s *Syncer) heartbeat(ctx context.Context) (bool, error) {
 	})
 }
 
+// Kick asks the Run loop to start a full cycle as soon as it can. Safe
+// to call from request handlers after a clock-in or device registration.
+func (s *Syncer) Kick() {
+	select {
+	case s.kick <- struct{}{}:
+	default:
+	}
+}
+
 // Run loops until ctx is cancelled: a full cycle every CycleInterval and,
 // while the last probe succeeded, a heartbeat every HeartbeatInterval.
 // If runNow is true a cycle runs immediately.
@@ -569,6 +637,9 @@ func (s *Syncer) Run(ctx context.Context, runNow bool) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-s.kick:
+			s.log.Info("sync requested after a local change")
+			full()
 		case <-cycleTicker.C:
 			full()
 		case <-hbTicker.C:
