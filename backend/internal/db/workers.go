@@ -12,6 +12,8 @@ type Worker struct {
 	ID              string
 	Name            string
 	Department      string
+	PhoneNumber     string
+	MemberStatus    string
 	Username        string
 	SetupCode       string
 	DeviceToken     sql.NullString
@@ -23,14 +25,14 @@ type Worker struct {
 	DeviceDirty     bool
 }
 
-const workerColumns = `id, name, department, username, setup_code, device_token, mac_address,
-	registered_at, created_at, updated_at, device_updated_at, device_dirty`
+const workerColumns = `id, name, department, phone_number, member_status, username, setup_code,
+	device_token, mac_address, registered_at, created_at, updated_at, device_updated_at, device_dirty`
 
 func scanWorker(row interface{ Scan(...any) error }) (*Worker, error) {
 	var w Worker
 	var dirty int
-	err := row.Scan(&w.ID, &w.Name, &w.Department, &w.Username, &w.SetupCode, &w.DeviceToken,
-		&w.MACAddress, &w.RegisteredAt, &w.CreatedAt, &w.UpdatedAt, &w.DeviceUpdatedAt, &dirty)
+	err := row.Scan(&w.ID, &w.Name, &w.Department, &w.PhoneNumber, &w.MemberStatus, &w.Username, &w.SetupCode,
+		&w.DeviceToken, &w.MACAddress, &w.RegisteredAt, &w.CreatedAt, &w.UpdatedAt, &w.DeviceUpdatedAt, &dirty)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -38,6 +40,9 @@ func scanWorker(row interface{ Scan(...any) error }) (*Worker, error) {
 		return nil, err
 	}
 	w.DeviceDirty = dirty != 0
+	if w.MemberStatus == "" {
+		w.MemberStatus = "worker"
+	}
 	return &w, nil
 }
 
@@ -101,18 +106,26 @@ func DirtyWorkers(ctx context.Context, q Querier) ([]*Worker, error) {
 
 // InsertWorker inserts a full worker row.
 func InsertWorker(ctx context.Context, q Querier, w *Worker) error {
+	status := w.MemberStatus
+	if status == "" {
+		status = "worker"
+	}
 	_, err := q.ExecContext(ctx, `INSERT INTO workers (`+workerColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		w.ID, w.Name, w.Department, w.Username, w.SetupCode, w.DeviceToken, w.MACAddress,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		w.ID, w.Name, w.Department, w.PhoneNumber, status, w.Username, w.SetupCode, w.DeviceToken, w.MACAddress,
 		w.RegisteredAt, w.CreatedAt, w.UpdatedAt, w.DeviceUpdatedAt, boolInt(w.DeviceDirty))
 	return err
 }
 
 // UpdateWorkerIdentity overwrites the cloud-owned identity fields.
 func UpdateWorkerIdentity(ctx context.Context, q Querier, w *Worker) error {
-	_, err := q.ExecContext(ctx, `UPDATE workers SET name = ?, department = ?, username = ?,
-		setup_code = ?, created_at = ?, updated_at = ? WHERE id = ?`,
-		w.Name, w.Department, w.Username, w.SetupCode, w.CreatedAt, w.UpdatedAt, w.ID)
+	status := w.MemberStatus
+	if status == "" {
+		status = "worker"
+	}
+	_, err := q.ExecContext(ctx, `UPDATE workers SET name = ?, department = ?, phone_number = ?,
+		member_status = ?, username = ?, setup_code = ?, created_at = ?, updated_at = ? WHERE id = ?`,
+		w.Name, w.Department, w.PhoneNumber, status, w.Username, w.SetupCode, w.CreatedAt, w.UpdatedAt, w.ID)
 	return err
 }
 

@@ -48,6 +48,41 @@ function DepartmentField({ id, departments, defaultValue }: { id: string; depart
   );
 }
 
+function PhoneField({ id, defaultValue }: { id: string; defaultValue?: string }) {
+  return (
+    <div>
+      <label htmlFor={id} className="label">
+        Phone number <span className="font-normal text-muted">(optional)</span>
+      </label>
+      <input
+        id={id}
+        name="phone_number"
+        type="tel"
+        className="input"
+        placeholder="e.g. 0803 123 4567"
+        defaultValue={defaultValue}
+        maxLength={32}
+        autoComplete="tel"
+        inputMode="tel"
+      />
+    </div>
+  );
+}
+
+function MemberStatusField({ id, defaultValue = "worker" }: { id: string; defaultValue?: "worker" | "member" }) {
+  return (
+    <div>
+      <label htmlFor={id} className="label">
+        Member status
+      </label>
+      <select id={id} name="member_status" className="input" defaultValue={defaultValue}>
+        <option value="worker">Worker</option>
+        <option value="member">Member</option>
+      </select>
+    </div>
+  );
+}
+
 /* Add worker */
 
 export function AddWorkerSheet({ open, onClose, departments }: SheetProps & { departments: string[] }) {
@@ -126,6 +161,8 @@ function AddWorkerContent({ onClose, departments }: { onClose: () => void; depar
           <p className="hint">A username and setup code are generated automatically.</p>
         </div>
         <DepartmentField id={`${id}-dept`} departments={departments} />
+        <PhoneField id={`${id}-phone`} />
+        <MemberStatusField id={`${id}-status`} />
         <FormError error={state.error} />
       </SheetBody>
       <SheetFooter>
@@ -274,7 +311,7 @@ export function EditWorkerSheet({
 }: SheetProps & { worker: WorkerItem | null; departments: string[] }) {
   return (
     <ResponsiveSheet open={open && !!worker} onClose={onClose} title="Edit worker"
-      description="Update their name or department."
+      description="Update their details."
     >
       {worker ? <EditWorkerContent worker={worker} departments={departments} onClose={onClose} /> : null}
     </ResponsiveSheet>
@@ -309,6 +346,8 @@ function EditWorkerContent({ worker, departments, onClose }: { worker: WorkerIte
           <p className="hint">The username ({worker.username}) does not change.</p>
         </div>
         <DepartmentField id={`${id}-dept`} departments={departments} defaultValue={worker.department} />
+        <PhoneField id={`${id}-phone`} defaultValue={worker.phoneNumber} />
+        <MemberStatusField id={`${id}-status`} defaultValue={worker.memberStatus} />
         <FormError error={state.error} />
       </SheetBody>
       <SheetFooter>
@@ -465,6 +504,14 @@ export function WorkerDetailSheet({
               <CopyField label="Setup code" value={worker.setupCode} emphasis />
             </div>
             <dl className="mt-4 divide-y divide-line rounded-2xl border border-line text-sm">
+              <div className="flex items-center justify-between gap-3 px-3 py-2.5">
+                <dt className="text-muted">Status</dt>
+                <dd>{worker.memberStatus === "member" ? "Member" : "Worker"}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-3 px-3 py-2.5">
+                <dt className="text-muted">Phone</dt>
+                <dd>{worker.phoneNumber || "Not set"}</dd>
+              </div>
               <div className="flex items-center justify-between gap-3 px-3 py-2.5">
                 <dt className="text-muted">Device</dt>
                 <dd>

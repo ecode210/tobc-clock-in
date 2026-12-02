@@ -12,6 +12,8 @@ export async function GET(request: Request) {
       id: w.id,
       name: w.name,
       department: w.department,
+      phone_number: w.phone_number ?? "",
+      member_status: w.member_status === "member" ? "member" : "worker",
       username: w.username,
       setup_code: w.setup_code,
       device_token: w.device_token,

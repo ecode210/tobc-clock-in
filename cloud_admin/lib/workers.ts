@@ -40,12 +40,21 @@ async function nextUsername(client: PoolClient, name: string): Promise<string> {
   }
 }
 
-export type NewWorker = { name: string; department: string };
+export type MemberStatus = "worker" | "member";
+
+export type NewWorker = {
+  name: string;
+  department: string;
+  phoneNumber?: string;
+  memberStatus?: MemberStatus;
+};
 
 export type WorkerRow = {
   id: string;
   name: string;
   department: string;
+  phone_number: string;
+  member_status: MemberStatus;
   username: string;
   setup_code: string;
   device_token: string | null;
@@ -63,6 +72,22 @@ export function cleanText(value: unknown, max = 120): string {
     .slice(0, max);
 }
 
+export function cleanPhone(value: unknown): string {
+  return String(value ?? "")
+    .replace(/[^\d+()\-\s.]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 32);
+}
+
+export function parseMemberStatus(value: unknown): MemberStatus {
+  return String(value ?? "").trim().toLowerCase() === "member" ? "member" : "worker";
+}
+
+export function memberStatusLabel(status: MemberStatus): string {
+  return status === "member" ? "Member" : "Worker";
+}
+
 export async function createWorkers(items: NewWorker[]): Promise<WorkerRow[]> {
   return withTransaction(async (client) => {
     await client.query("LOCK TABLE workers IN SHARE ROW EXCLUSIVE MODE");
@@ -70,9 +95,16 @@ export async function createWorkers(items: NewWorker[]): Promise<WorkerRow[]> {
     for (const item of items) {
       const username = await nextUsername(client, item.name);
       const { rows } = await client.query<WorkerRow>(
-        `INSERT INTO workers (name, department, username, setup_code)
-         VALUES ($1, $2, $3, $4) RETURNING *`,
-        [item.name, item.department, username, generateSetupCode()],
+        `INSERT INTO workers (name, department, phone_number, member_status, username, setup_code)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+        [
+          item.name,
+          item.department,
+          item.phoneNumber ?? "",
+          item.memberStatus ?? "worker",
+          username,
+          generateSetupCode(),
+        ],
       );
       created.push(rows[0]);
     }

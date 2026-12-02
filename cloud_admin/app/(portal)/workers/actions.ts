@@ -7,7 +7,15 @@ import { parseCsv } from "@/lib/csv";
 import { query } from "@/lib/db";
 import type { ActionState } from "@/lib/action-state";
 import { requestLaptopSync } from "@/lib/sync-status";
-import { cleanText, createWorkers, isUuid, resetWorkerDevice, type NewWorker } from "@/lib/workers";
+import {
+  cleanPhone,
+  cleanText,
+  createWorkers,
+  isUuid,
+  parseMemberStatus,
+  resetWorkerDevice,
+  type NewWorker,
+} from "@/lib/workers";
 
 async function workersChanged(...paths: string[]) {
   await requestLaptopSync();
@@ -22,8 +30,10 @@ export async function createWorkerAction(_prev: ActionState, formData: FormData)
   await requireAdmin();
   const name = cleanText(formData.get("name"));
   const department = cleanText(formData.get("department"));
+  const phoneNumber = cleanPhone(formData.get("phone_number"));
+  const memberStatus = parseMemberStatus(formData.get("member_status"));
   if (!name) return { error: "Name is required." };
-  const [worker] = await createWorkers([{ name, department }]);
+  const [worker] = await createWorkers([{ name, department, phoneNumber, memberStatus }]);
   await workersChanged("/workers");
   return {
     ok: true,
@@ -78,12 +88,15 @@ export async function updateWorkerAction(_prev: ActionState, formData: FormData)
   const id = formData.get("id");
   const name = cleanText(formData.get("name"));
   const department = cleanText(formData.get("department"));
+  const phoneNumber = cleanPhone(formData.get("phone_number"));
+  const memberStatus = parseMemberStatus(formData.get("member_status"));
   if (!isUuid(id)) return { error: "Unknown worker." };
   if (!name) return { error: "Name is required." };
   const rows = await query(
-    `UPDATE workers SET name = $2, department = $3, updated_at = date_trunc('second', now())
+    `UPDATE workers SET name = $2, department = $3, phone_number = $4, member_status = $5,
+     updated_at = date_trunc('second', now())
      WHERE id = $1 RETURNING id`,
-    [id, name, department],
+    [id, name, department, phoneNumber, memberStatus],
   );
   if (rows.length === 0) return { error: "Worker not found." };
   await workersChanged("/workers", `/workers/${id}`);

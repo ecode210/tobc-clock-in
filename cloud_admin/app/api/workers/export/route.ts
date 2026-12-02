@@ -15,8 +15,15 @@ export async function GET(request: NextRequest) {
     device: parseDeviceFilter(sp.get("device")),
   });
   const body = toCsv(
-    ["Name", "Department", "Username", "Setup Code"],
-    workers.map((w) => [w.name, w.department, w.username, w.setup_code]),
+    ["Name", "Status", "Department", "Phone", "Username", "Setup Code"],
+    workers.map((w) => [
+      w.name,
+      w.member_status === "member" ? "Member" : "Worker",
+      w.department,
+      w.phone_number ?? "",
+      w.username,
+      w.setup_code,
+    ]),
   );
   return csvResponse(`workers-setup-codes-${todayDate()}.csv`, body);
 }

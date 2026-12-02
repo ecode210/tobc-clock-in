@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS workers (
     id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     name              TEXT NOT NULL,
     department        TEXT NOT NULL DEFAULT '',
+    phone_number      TEXT NOT NULL DEFAULT '',
+    member_status     TEXT NOT NULL DEFAULT 'worker',
     username          TEXT NOT NULL UNIQUE,
     setup_code        TEXT NOT NULL,
     device_token      TEXT UNIQUE,
@@ -25,7 +27,11 @@ CREATE TABLE IF NOT EXISTS workers (
     device_updated_at TIMESTAMPTZ
 );
 
+ALTER TABLE workers ADD COLUMN IF NOT EXISTS phone_number TEXT NOT NULL DEFAULT '';
+ALTER TABLE workers ADD COLUMN IF NOT EXISTS member_status TEXT NOT NULL DEFAULT 'worker';
+
 CREATE INDEX IF NOT EXISTS idx_workers_department ON workers (department);
+CREATE INDEX IF NOT EXISTS idx_workers_member_status ON workers (member_status);
 
 CREATE TABLE IF NOT EXISTS clock_ins (
     id              UUID PRIMARY KEY,

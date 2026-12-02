@@ -8,6 +8,8 @@ export function toWorkerItem(w: WorkerRow): WorkerItem {
     id: w.id,
     name: w.name,
     department: w.department,
+    phoneNumber: w.phone_number ?? "",
+    memberStatus: w.member_status === "member" ? "member" : "worker",
     username: w.username,
     setupCode: w.setup_code,
     locked: w.device_token !== null,

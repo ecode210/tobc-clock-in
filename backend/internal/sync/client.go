@@ -15,6 +15,8 @@ type cloudWorker struct {
 	ID              string  `json:"id"`
 	Name            string  `json:"name"`
 	Department      string  `json:"department"`
+	PhoneNumber     string  `json:"phone_number"`
+	MemberStatus    string  `json:"member_status"`
 	Username        string  `json:"username"`
 	SetupCode       string  `json:"setup_code"`
 	DeviceToken     *string `json:"device_token"`

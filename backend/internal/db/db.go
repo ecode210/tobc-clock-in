@@ -32,6 +32,8 @@ CREATE TABLE IF NOT EXISTS workers (
 	id                TEXT PRIMARY KEY,
 	name              TEXT NOT NULL,
 	department        TEXT NOT NULL DEFAULT '',
+	phone_number      TEXT NOT NULL DEFAULT '',
+	member_status     TEXT NOT NULL DEFAULT 'worker',
 	username          TEXT NOT NULL,
 	setup_code        TEXT NOT NULL,
 	device_token      TEXT NULL,
@@ -45,6 +47,7 @@ CREATE TABLE IF NOT EXISTS workers (
 CREATE INDEX IF NOT EXISTS idx_workers_username ON workers(username COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_workers_device_token ON workers(device_token);
 CREATE INDEX IF NOT EXISTS idx_workers_mac_address ON workers(mac_address);
+CREATE INDEX IF NOT EXISTS idx_workers_member_status ON workers(member_status);
 
 CREATE TABLE IF NOT EXISTS clock_ins (
 	id              TEXT PRIMARY KEY,
@@ -99,7 +102,33 @@ func Open(path string) (*DB, error) {
 		sqlDB.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
+	if err := migrateWorkers(sqlDB); err != nil {
+		sqlDB.Close()
+		return nil, fmt.Errorf("migrate workers: %w", err)
+	}
 	return &DB{sqlDB}, nil
+}
+
+// migrateWorkers adds columns introduced after the first release.
+func migrateWorkers(sqlDB *sql.DB) error {
+	for _, col := range []struct {
+		name, def string
+	}{
+		{"phone_number", "TEXT NOT NULL DEFAULT ''"},
+		{"member_status", "TEXT NOT NULL DEFAULT 'worker'"},
+	} {
+		var n int
+		if err := sqlDB.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('workers') WHERE name = ?`, col.name).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			continue
+		}
+		if _, err := sqlDB.Exec(`ALTER TABLE workers ADD COLUMN ` + col.name + ` ` + col.def); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // NowUTC formats t as an RFC3339 UTC string.

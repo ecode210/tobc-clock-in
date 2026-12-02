@@ -332,14 +332,20 @@ func (s *Syncer) applyWorkers(ctx context.Context, workers []cloudWorker) (pulle
 		}
 		seen[cw.ID] = true
 		dev := cloudDevice(cw)
+		status := strings.ToLower(strings.TrimSpace(cw.MemberStatus))
+		if status != "member" {
+			status = "worker"
+		}
 		incoming := &db.Worker{
-			ID:         cw.ID,
-			Name:       cw.Name,
-			Department: cw.Department,
-			Username:   strings.TrimSpace(cw.Username),
-			SetupCode:  cw.SetupCode,
-			CreatedAt:  db.NormalizeTimestamp(cw.CreatedAt),
-			UpdatedAt:  db.NormalizeTimestamp(cw.UpdatedAt),
+			ID:           cw.ID,
+			Name:         cw.Name,
+			Department:   cw.Department,
+			PhoneNumber:  strings.TrimSpace(cw.PhoneNumber),
+			MemberStatus: status,
+			Username:     strings.TrimSpace(cw.Username),
+			SetupCode:    cw.SetupCode,
+			CreatedAt:    db.NormalizeTimestamp(cw.CreatedAt),
+			UpdatedAt:    db.NormalizeTimestamp(cw.UpdatedAt),
 		}
 		local, err := db.WorkerByID(ctx, tx, cw.ID)
 		switch {

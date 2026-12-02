@@ -72,6 +72,9 @@ export default async function WorkerPage({ params }: { params: Promise<{ id: str
       <section className="panel mt-4">
         <h2 className="border-b border-line px-4 py-3 text-sm font-semibold">Record</h2>
         <dl className="divide-y divide-line text-sm">
+          <Row label="Status">{worker.memberStatus === "member" ? "Member" : "Worker"}</Row>
+          <Row label="Phone">{worker.phoneNumber || "Not set"}</Row>
+          <Row label="Department">{worker.department || "None"}</Row>
           <Row label="Added">{worker.createdAt}</Row>
           <Row label="Last updated">{worker.updatedAt}</Row>
         </dl>

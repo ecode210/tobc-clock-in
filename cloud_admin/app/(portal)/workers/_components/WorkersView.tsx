@@ -191,6 +191,8 @@ export function WorkersView({
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[15px] font-medium leading-5">{w.name}</p>
                     <p className="mt-0.5 truncate text-[13px] text-muted">
+                      {w.memberStatus === "member" ? "Member" : "Worker"}
+                      <span className="px-1.5 text-zinc-300">·</span>
                       {w.department || "No department"}
                       <span className="px-1.5 text-zinc-300">·</span>
                       <span className="font-mono text-[12px]">{w.username}</span>
@@ -209,7 +211,9 @@ export function WorkersView({
               <thead>
                 <tr>
                   <th>Name</th>
+                  <th>Status</th>
                   <th>Department</th>
+                  <th>Phone</th>
                   <th>Username</th>
                   <th>Setup code</th>
                   <th>Device</th>
@@ -226,9 +230,15 @@ export function WorkersView({
                         {w.name}
                       </Link>
                     </td>
+                    <td className="text-zinc-600">{w.memberStatus === "member" ? "Member" : "Worker"}</td>
                     <td className="text-zinc-600">
                       <span className="block max-w-[12rem] truncate">
                         {w.department || <span className="text-zinc-400">None</span>}
+                      </span>
+                    </td>
+                    <td className="text-zinc-600">
+                      <span className="block max-w-[10rem] truncate">
+                        {w.phoneNumber || <span className="text-zinc-400">None</span>}
                       </span>
                     </td>
                     <td className="font-mono text-[13px] text-zinc-600">{w.username}</td>
